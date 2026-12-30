@@ -244,7 +244,7 @@
       <div class="ctl" id="ctlKar">
         <b>Karaoke</b>
         <button id="karToggle" title="line-follow highlight (K)">🎤 off</button>
-        <input type="range" id="karPace" min="1" max="10" step="0.5" value="3" title="pace: seconds per line" style="display:none;width:64px">
+        <input type="range" id="karPace" min="1" max="20" step="0.5" value="3" title="pace: seconds per line" style="display:none;width:64px">
         <span id="karPaceVal" class="muted" style="display:none;font-size:12px">3s/line</span>
         <span id="karStatus" class="muted" style="font-size:12px"></span>
       </div>
@@ -689,7 +689,7 @@ function applyFont(){
   $('contentPane').style.fontSize = paneFont + 'px';
   $('fontVal').textContent = paneFont + 'px';
 }
-$('fontDown').addEventListener('click', () => { paneFont = Math.max(11, paneFont - 1); localStorage.setItem('chorder.font', paneFont); applyFont(); });
+$('fontDown').addEventListener('click', () => { paneFont = Math.max(8, paneFont - 1); localStorage.setItem('chorder.font', paneFont); applyFont(); });
 $('fontUp').addEventListener('click', () => { paneFont = Math.min(24, paneFont + 1); localStorage.setItem('chorder.font', paneFont); applyFont(); });
 applyFont();
 
