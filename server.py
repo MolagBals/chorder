@@ -135,8 +135,8 @@ def ug_search(q):
 
 _SECTION_WORD = (
     r"(?:verse|chorus|bridge|intro|outro|refrain|pre[- ]?chorus|post[- ]?chorus|"
-    r"hook|solo|instrumental|interlude|break|coda|vamp|"
-    r"куплет|припев|проигрыш|вступление|концовка|кода|интро|аутро)")
+    r"hook|solo|instrumental|interlude|break|coda|vamp|ending|tag|riff|middle[- ]?8|"
+    r"куплет|припев|проигрыш|вступление|концовка|кода|интро|аутро|соло|переход)")
 # Strict section-label pattern: keyword + optional number/repeats + optional
 # short parenthetical + optional trailing colon. Punctuation alone is NOT
 # enough: Russian lyric lines routinely end with a colon ("...пожелай мне:"),
@@ -144,6 +144,11 @@ _SECTION_WORD = (
 _SECTION_RE = re.compile(
     r"^" + _SECTION_WORD + r"\b(?:\s*[0-9x×х]*)?(?:\s*[\[(][^\])]{0,24}[\])])?\s*:?$",
     re.I)
+# Lines that CONTAIN a solo reference anywhere ("Guitar solo", "piano solo
+# break", "Here the solo comes in") are section labels too — but only while
+# the line stays label-short, so lyrics merely mentioning "solo" are safe.
+_SOLO_CONTAIN_RE = re.compile(r"\bsolo\b|\bсоло\b", re.I)
+_SOLO_LABEL_MAX = 48
 
 
 def _classify_line(line):
@@ -157,6 +162,8 @@ def _classify_line(line):
     if re.match(r"^[eBNadg]\s*\|", bare) or "|-" in bare:
         return "tab"
     if _SECTION_RE.match(bare):
+        return "section"
+    if _SOLO_CONTAIN_RE.search(bare) and len(bare) <= _SOLO_LABEL_MAX:
         return "section"
     return "lyric"
 

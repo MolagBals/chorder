@@ -99,7 +99,8 @@
 
   /* content pane — part of the single song-view scroll (sticky controls above) */
   #contentPane{flex:none;padding:16px 24px 60px;font-family:var(--mono);font-size:14.5px;line-height:1.5;white-space:pre-wrap}
-  .row-section{display:inline-block;margin:16px 0 6px;padding:2px 12px;background:var(--bg3);border:1px solid var(--line);border-radius:20px;color:var(--accent);font-weight:700;font-family:system-ui,sans-serif;font-size:13px}
+  /* em-based so the badge scales with the Text size buttons */
+  .row-section{display:inline-block;margin:16px 0 6px;padding:2px 12px;background:var(--bg3);border:1px solid var(--line);border-radius:20px;color:var(--accent);font-weight:700;font-family:system-ui,sans-serif;font-size:.85em}
   .row-chord{color:var(--accent);font-weight:700}
   .row-chord .ch{cursor:pointer;border-bottom:1px dotted rgba(240,166,60,.5)}
   .row-chord .ch:hover{background:rgba(240,166,60,.15);border-radius:4px}
@@ -124,6 +125,7 @@
   .pa-item:hover{background:var(--bg3)}
   .pa-item.sel{color:var(--accent)}
   .pa-note{font-size:12px;color:var(--fg2);margin-top:8px;max-width:640px}
+  .pa-fail{color:#ff8f7a;font-size:12px;white-space:nowrap}
 
   #songError{padding:30px 20px}
   .spin{display:inline-block;width:14px;height:14px;border:2px solid var(--fg2);border-top-color:var(--accent);border-radius:50%;animation:sp 0.8s linear infinite;vertical-align:-2px}
@@ -242,7 +244,7 @@
         <button id="paMinBtn" title="keep playing in a small floating player">— minimize</button>
         <button id="paCloseBtn" title="stop and close">✕ close</button>
       </div>
-      <div id="paFrameWrap" style="display:none"><iframe id="paFrame" allow="fullscreen" allowfullscreen loading="lazy"></iframe></div>
+      <div id="paFrameWrap" style="display:none"><div id="paFrameBox"></div></div>
       <div class="pa-list" id="paList"></div>
       <div class="pa-note" id="paNote"></div>
     </div>
@@ -703,22 +705,116 @@ document.addEventListener('keydown', e => {
   else if(e.key === 'Escape'){ if($('playAlong').classList.contains('open')) closePlayAlong(); }
 });
 
-/* ---------------- play along (YouTube) ---------------- */
+/* ---------------- play along (YouTube IFrame API + auto-fallback) ----------------
+   Official music videos are frequently embedding-disabled ("This video is
+   unavailable" / IFrame API error 150). The API surfaces that as onError, so
+   we advance through the search results until one embeds; if none do, offer a
+   watch-on-YouTube fallback instead of a broken player. */
 let paVideos = [];
+let paQuery = '';
 let paMini = false;
+let paPlayer = null;
+let paAuto = false;
+let paApiPromise = null;
+
+function ensureYTApi(){
+  if(window.YT && window.YT.Player) return Promise.resolve();
+  if(paApiPromise) return paApiPromise;
+  paApiPromise = new Promise((resolve, reject) => {
+    const prev = window.onYouTubeIframeAPIReady;
+    window.onYouTubeIframeAPIReady = () => { if(typeof prev === 'function') prev(); resolve(); };
+    const s = document.createElement('script');
+    s.src = 'https://www.youtube.com/iframe_api';
+    s.onerror = () => { paApiPromise = null; reject(new Error('YouTube player API unavailable')); };
+    document.head.appendChild(s);
+    setTimeout(() => {
+      if(!(window.YT && window.YT.Player) && paApiPromise){
+        paApiPromise = null;
+        reject(new Error('YouTube player API timed out'));
+      }
+    }, 10000);
+  });
+  return paApiPromise;
+}
+function destroyPaPlayer(){
+  if(paPlayer){ try{ paPlayer.destroy(); }catch(e){} paPlayer = null; }
+  $('paFrameBox').innerHTML = '';
+}
 function closePlayAlong(){
   $('playAlong').classList.remove('open');
   $('playAlong').classList.remove('mini');
   $('paHead').style.display = 'none';
-  $('paFrame').src = 'about:blank';
+  destroyPaPlayer();
   $('paFrameWrap').style.display = 'none';
   paMini = false;
+  paAuto = false;
   $('paMinBtn').innerText = '— minimize';
 }
 function setPaMini(on){
   paMini = on;
   $('playAlong').classList.toggle('mini', on);
   $('paMinBtn').innerText = on ? '⤢ expand' : '— minimize';
+}
+function paSelMarker(idx){
+  $('paList').querySelectorAll('.pa-item').forEach(x => {
+    const on = +x.dataset.i === idx;
+    x.classList.toggle('sel', on);
+    const s = x.firstElementChild;
+    if(s) s.innerText = on ? '▶' : ' ';
+  });
+}
+function paMarkFail(idx){
+  const el = $('paList').querySelector('.pa-item[data-i="' + idx + '"]');
+  if(el && !el.querySelector('.pa-fail')){
+    el.insertAdjacentHTML('beforeend', '<span class="pa-fail">✕ can\'t embed</span>');
+  }
+}
+/* Try result idx; when auto is true, embed failures advance to the next result. */
+function paTryVideo(idx, auto){
+  const v = paVideos[idx];
+  if(!v) return;
+  paAuto = !!auto;
+  paSelMarker(idx);
+  $('paFrameWrap').style.display = 'block';
+  $('paNote').innerHTML = (auto && idx > 0)
+    ? `<span class="spin"></span> result ${idx} can't be embedded — trying ${idx + 1} of ${paVideos.length}…`
+    : `<span class="spin"></span> loading video ${idx + 1} of ${paVideos.length}…`;
+  ensureYTApi().then(() => {
+    destroyPaPlayer();
+    $('paFrameBox').innerHTML = '<div id="paPlayerSlot"></div>';
+    paPlayer = new YT.Player('paPlayerSlot', {
+      videoId: v.id,
+      width: '100%',
+      height: '100%',
+      events: {
+        onReady: () => {
+          $('paNote').innerHTML = `Result ${idx + 1} of ${paVideos.length} — play-along reference only.`;
+        },
+        onError: (e) => paOnError(idx, e && e.data),
+      }
+    });
+  }).catch(err => {
+    /* API unavailable — plain iframe fallback (no failure detection possible) */
+    $('paFrameBox').innerHTML =
+      `<iframe allow="fullscreen" allowfullscreen src="https://www.youtube.com/embed/${encodeURIComponent(v.id)}"></iframe>`;
+    $('paNote').innerHTML = `Playing result ${idx + 1} of ${paVideos.length} (plain embed — ${esc(err.message)}).`;
+  });
+}
+function paOnError(idx, code){
+  paMarkFail(idx);
+  if(paAuto && idx + 1 < paVideos.length){
+    paTryVideo(idx + 1, true);
+    return;
+  }
+  if(paAuto) $('paFrameWrap').style.display = 'none'; // pool exhausted — a broken player adds nothing
+  const first = paVideos[0] || {};
+  const watch = first.id ? `https://www.youtube.com/watch?v=${encodeURIComponent(first.id)}` : '';
+  const search = `https://www.youtube.com/results?search_query=${encodeURIComponent(paQuery)}`;
+  $('paNote').innerHTML = paAuto
+    ? `None of the ${paVideos.length} results can be embedded — YouTube restricts embedding for these. ` +
+      (watch ? `<a href="${watch}" target="_blank" rel="noopener">Watch “${esc(first.title)}” on YouTube ↗</a> · ` : '') +
+      `<a href="${search}" target="_blank" rel="noopener">search YouTube ↗</a> — or pick a live/acoustic/cover version below.`
+    : `This video can't be embedded (error ${code}). Pick another result below.`;
 }
 $('paMinBtn').addEventListener('click', () => setPaMini(!paMini));
 $('paCloseBtn').addEventListener('click', closePlayAlong);
@@ -729,6 +825,7 @@ $('paToggle').addEventListener('click', async () => {
   $('paHead').style.display = 'flex';
   if(!song) return;
   const q = song.youtube_query || [song.artist, song.title].filter(Boolean).join(' ');
+  paQuery = q;
   $('paNote').innerHTML = `<span class="spin"></span> searching YouTube for “${esc(q)}”…`;
   $('paList').innerHTML = '';
   $('paFrameWrap').style.display = 'none';
@@ -741,23 +838,16 @@ $('paToggle').addEventListener('click', async () => {
       $('paNote').innerHTML = `No YouTube results for “${esc(q)}”. Nothing is embedded rather than guessing an unrelated video.`;
       return;
     }
-    $('paNote').innerHTML = `YouTube search results for “${esc(q)}” — first result embedded; play-along reference only.`;
     $('paList').innerHTML = paVideos.map((v, i) =>
       `<div class="pa-item ${i===0?'sel':''}" data-i="${i}"><span>${i===0?'▶':' '}</span><span>${esc(v.title)}</span><span class="muted">${esc(v.channel)}${v.duration?' · '+esc(v.duration):''}</span></div>`).join('');
     $('paList').querySelectorAll('.pa-item').forEach(el => el.addEventListener('click', () => {
-      $('paList').querySelectorAll('.pa-item').forEach(x => x.classList.remove('sel'));
-      el.classList.add('sel');
-      embedVideo(paVideos[+el.dataset.i].id);
+      paTryVideo(+el.dataset.i, false);
     }));
-    embedVideo(paVideos[0].id);
+    paTryVideo(0, true);
   }catch(e){
     $('paNote').innerHTML = `<span class="err">YouTube lookup failed: ${esc(e.message)}</span>`;
   }
 });
-function embedVideo(id){
-  $('paFrameWrap').style.display = 'block';
-  $('paFrame').src = 'https://www.youtube.com/embed/' + encodeURIComponent(id);
-}
 
 /* ---------------- nav ---------------- */
 $('searchBtn').addEventListener('click', doSearch);
