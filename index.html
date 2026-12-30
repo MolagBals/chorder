@@ -107,6 +107,9 @@
   .row-lyric{color:var(--fg)}
   .row-tab{color:#7fd68a}
   .row-blank{height:.7em}
+  /* karaoke follow-along: big smooth underline + current-line tint */
+  #karBar{position:fixed;height:7px;border-radius:4px;background:var(--accent);box-shadow:0 0 12px 2px rgba(240,166,60,.5);pointer-events:none;z-index:80;display:none}
+  .row-lyric.kar-cur{background:rgba(240,166,60,.10);border-radius:4px}
 
   /* play-along */
   #playAlong{display:none;padding:14px 20px;background:var(--bg2);border-bottom:1px solid var(--line)}
@@ -237,6 +240,13 @@
         <span id="asSpeedVal">20 px/s</span>
         <button id="asReset">↺ top</button>
         <label style="display:flex;gap:4px;align-items:center"><input type="checkbox" id="asLoop" title="L"> loop</label>
+      </div>
+      <div class="ctl" id="ctlKar">
+        <b>Karaoke</b>
+        <button id="karToggle" title="line-follow highlight (K)">🎤 off</button>
+        <input type="range" id="karPace" min="1" max="10" step="0.5" value="3" title="pace: seconds per line" style="display:none;width:64px">
+        <span id="karPaceVal" class="muted" style="display:none;font-size:12px">3s/line</span>
+        <span id="karStatus" class="muted" style="font-size:12px"></span>
       </div>
       <div class="ctl">
         <b>Text</b>
@@ -440,6 +450,8 @@ async function openSong(source, url){
   song.apiSource = source;
   saveRecent();
   renderSong();
+  karReset();
+  if(karOn){ karPaceClock = 0; karLastTs = 0; karEnsureLyrics(); if(!karRAF) karRAF = requestAnimationFrame(karFrame); }
 }
 
 function renderSong(){
@@ -715,7 +727,198 @@ document.addEventListener('keydown', e => {
   else if(e.key === '['){ setTranspose(transpose - 1); }
   else if(e.key === ']'){ setTranspose(transpose + 1); }
   else if(e.key === 'l' || e.key === 'L'){ $('asLoop').checked = !$('asLoop').checked; }
+  else if(e.key === 'k' || e.key === 'K'){ e.preventDefault(); karToggle(); }
   else if(e.key === 'Escape'){ if($('playAlong').classList.contains('open')) closePlayAlong(); }
+});
+
+/* ---------------- karaoke follow-along bar ----------------
+   Line-level highlight with a big smooth underline that glides between lines.
+   Two modes, chosen automatically each frame:
+     · synced — LRCLIB timing + a playing YouTube video: the bar follows the music
+     · paced  — no timing (or nothing playing): the bar steps line-by-line at your pace
+   Paced needs no external timing, so every song gets a follow-along — including
+   Russian / obscure tracks LRCLIB doesn't cover. Synced is the bonus where timing exists. */
+let karOn = false;
+let karLyrics = null;       // {synced:[{t,text}], plain, source, matched}
+let karSongKey = null;
+let karRAF = null;
+let karLastTs = 0;
+let karPaceClock = 0;
+let karPace = 3;            // seconds per line (paced mode)
+let karCurIdx = -1;
+let karBarEl = null;
+
+function karBar(){
+  if(!karBarEl){
+    karBarEl = document.createElement('div');
+    karBarEl.id = 'karBar';
+    document.body.appendChild(karBarEl);
+  }
+  return karBarEl;
+}
+
+async function karEnsureLyrics(){
+  if(!song) return null;
+  const key = (song.url || '') + '|' + (song.title || '');
+  if(karSongKey === key && karLyrics) return karLyrics;
+  karSongKey = key;
+  karLyrics = null;
+  $('karStatus').textContent = 'loading lyrics…';
+  try{
+    const r = await fetch('/api/lyrics?' + new URLSearchParams({artist: song.artist || '', title: song.title || ''}));
+    karLyrics = r.ok ? await r.json() : {synced: [], plain: null, source: null, matched: ''};
+  }catch(e){
+    karLyrics = {synced: [], plain: null, source: null, matched: ''};
+  }
+  return karLyrics;
+}
+
+function karReset(){
+  karSongKey = null;
+  karLyrics = null;
+  karPaceClock = 0;
+  karCurIdx = -1;
+}
+
+function karNorm(s){
+  return String(s || '').toLowerCase()
+    .replace(/\x01[^\x02]*\x02/g, '')     // strip inline chord markers
+    .replace(/[^\p{L}\p{N} ]+/gu, '')     // keep letters/digits/space only
+    .replace(/\s+/g, ' ').trim();
+}
+
+// Monotonic greedy match of sheet lyric lines to LRCLIB lines -> [{el, t}].
+// Exact normalized match with a small lookahead; in-order so repeated choruses align.
+function karBuildTimeline(lines){
+  const synced = (karLyrics && karLyrics.synced) || [];
+  if(!synced.length || !lines.length || !song) return [];
+  const rowTexts = (song.rows || []).filter(r => r.t === 'lyric').map(r => karNorm(r.text));
+  const n = Math.min(lines.length, rowTexts.length);
+  if(!n) return [];
+  const normSync = synced.map(l => karNorm(l.text));
+  const tl = [];
+  let j = 0;
+  for(let i = 0; i < n; i++){
+    if(!rowTexts[i]) continue;
+    let best = -1;
+    for(let k = j; k < Math.min(j + 8, normSync.length); k++){
+      if(normSync[k] === rowTexts[i]){ best = k; break; }
+    }
+    if(best >= 0){ tl.push({el: lines[i], t: synced[best].t}); j = best + 1; }
+  }
+  return tl;
+}
+
+function karCanSync(tl){
+  return tl.length > 3 && paPlayer && typeof paPlayer.getCurrentTime === 'function'
+    && typeof paPlayer.getPlayerState === 'function' && paPlayer.getPlayerState() === 1;
+}
+
+function karHighlight(idx, lines){
+  if(karCurIdx >= 0 && karCurIdx !== idx && lines[karCurIdx]) lines[karCurIdx].classList.remove('kar-cur');
+  if(idx >= 0 && lines[idx] && !lines[idx].classList.contains('kar-cur')) lines[idx].classList.add('kar-cur');
+  karCurIdx = idx;
+}
+
+function karFrame(ts){
+  if(!karOn) return;
+  karRAF = requestAnimationFrame(karFrame);
+  const dt = karLastTs ? Math.min(0.1, (ts - karLastTs) / 1000) : 0;
+  karLastTs = ts;
+  const songView = $('songView');
+  const contentPane = $('contentPane');
+  const lines = Array.from(contentPane.querySelectorAll('.row-lyric'));
+  if(!lines.length){ $('karStatus').textContent = 'no lyric lines to follow'; return; }
+
+  const cr = contentPane.getBoundingClientRect();
+  const sr = songView.getBoundingClientRect();
+  const tl = karBuildTimeline(lines);
+  const synced = karCanSync(tl);
+  $('karPace').style.display = synced ? 'none' : '';
+  $('karPaceVal').style.display = synced ? 'none' : '';
+  let pos = null;
+
+  if(synced){
+    const v = paPlayer.getCurrentTime();
+    let seg = -1;
+    for(let i = 0; i < tl.length; i++){ if(tl[i].t <= v) seg = i; else break; }
+    if(seg >= 0){
+      const a = tl[seg], b = tl[seg + 1];
+      const aB = a.el.getBoundingClientRect().bottom;
+      if(b){
+        const bB = b.el.getBoundingClientRect().bottom;
+        const prog = Math.min(1, Math.max(0, (v - a.t) / Math.max(0.001, b.t - a.t)));
+        pos = {top: aB + (bB - aB) * prog, idx: prog < 0.5 ? seg : seg + 1};
+      }else{
+        pos = {top: aB, idx: seg};
+      }
+    }
+    $('karStatus').textContent = '♪ synced' + (karLyrics && karLyrics.matched ? ' · ' + karLyrics.matched : '');
+  }else{
+    karPaceClock += dt;
+    const n = lines.length;
+    const x = karPaceClock / karPace;
+    let i = Math.floor(x);
+    if(i >= n - 1){ i = n - 1; karPaceClock = (n - 1) * karPace; }   // hold at the last line
+    const prog = Math.min(1, Math.max(0, x - i));
+    const aB = lines[i].getBoundingClientRect().bottom;
+    let top = aB, idx = i;
+    if(i < n - 1){
+      const bB = lines[i + 1].getBoundingClientRect().bottom;
+      top = aB + (bB - aB) * prog;
+      idx = prog < 0.5 ? i : i + 1;
+    }
+    pos = {top, idx};
+    const hasTiming = karLyrics && karLyrics.synced && karLyrics.synced.length;
+    const suffix = !hasTiming ? ' · no timing found'
+                 : tl.length <= 3 ? ' (timing didn’t match)'
+                 : ' (no video playing)';
+    $('karStatus').textContent = '♪ paced · ' + karPace + 's/line' + suffix;
+  }
+
+  if(pos){
+    const b = karBar();
+    b.style.display = 'block';
+    b.style.top = pos.top + 'px';
+    b.style.left = cr.left + 'px';
+    b.style.width = cr.width + 'px';
+    karHighlight(pos.idx, lines);
+    // gentle auto-scroll FORWARD only — never fights you when you scroll up to peek
+    const el = lines[pos.idx];
+    if(el){
+      const r = el.getBoundingClientRect();
+      const m = 70;
+      if(r.bottom > sr.bottom - m) songView.scrollTop += r.bottom - (sr.bottom - m);
+    }
+  }
+}
+
+async function karToggle(){
+  karOn = !karOn;
+  $('karToggle').textContent = karOn ? '🎤 on' : '🎤 off';
+  if(!karOn){
+    if(karRAF) cancelAnimationFrame(karRAF);
+    karRAF = null;
+    if(karBarEl) karBarEl.style.display = 'none';
+    Array.from($('contentPane').querySelectorAll('.row-lyric.kar-cur'))
+      .forEach(el => el.classList.remove('kar-cur'));
+    karCurIdx = -1;
+    $('karPace').style.display = 'none';
+    $('karPaceVal').style.display = 'none';
+    $('karStatus').textContent = '';
+    return;
+  }
+  if(!song){ $('karStatus').textContent = 'open a song first'; karOn = false; $('karToggle').textContent = '🎤 off'; return; }
+  await karEnsureLyrics();
+  karPaceClock = 0;
+  karLastTs = 0;
+  karRAF = requestAnimationFrame(karFrame);
+}
+
+$('karToggle').addEventListener('click', karToggle);
+$('karPace').addEventListener('input', () => {
+  karPace = parseFloat($('karPace').value) || 3;
+  $('karPaceVal').textContent = karPace + 's/line';
 });
 
 /* ---------------- play along (YouTube IFrame API + auto-fallback) ----------------

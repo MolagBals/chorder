@@ -659,6 +659,63 @@ def youtube_search(q):
 
 
 # --------------------------------------------------------------------------
+# Synced lyrics (LRCLIB) — timing source for the karaoke follow-along bar.
+# Coverage is best-effort (popular songs yes, deep catalog no); the client
+# falls back to a paced highlight when no timing exists, so nothing here is
+# load-bearing for songs without synced lyrics.
+# --------------------------------------------------------------------------
+
+_LRC_TIME_RE = re.compile(r"\[(\d{1,2}):(\d{2}(?:\.\d{1,3})?)\]")
+
+
+def parse_lrc(synced):
+    """LRC -> [{t: seconds, text}] in time order. Metadata tags ([ar:..]) skipped."""
+    if not synced:
+        return []
+    out = []
+    for line in synced.splitlines():
+        times = _LRC_TIME_RE.findall(line)
+        if not times:
+            continue
+        text = _LRC_TIME_RE.sub("", line).strip()
+        for mm, ss in times:
+            out.append({"t": int(mm) * 60 + float(ss), "text": text})
+    out.sort(key=lambda x: x["t"])
+    return out
+
+
+def lrclib_lyrics(artist, title):
+    """LRCLIB lyrics: prefer synced, fall back to plain. Never fabricates."""
+    base = "https://lrclib.net/api"
+    data = None
+    if artist and title:
+        try:
+            data = json.loads(fetch(base + "/get?" + urllib.parse.urlencode(
+                {"artist_name": artist, "track_name": title}), timeout=20))
+        except Exception:
+            data = None
+    if (not isinstance(data, dict)
+            or (not data.get("syncedLyrics") and not data.get("plainLyrics"))) and title:
+        try:
+            res = json.loads(fetch(base + "/search?" + urllib.parse.urlencode(
+                {"q": f"{artist} {title}".strip()}), timeout=20))
+            if isinstance(res, list) and res:
+                data = res[0]
+        except Exception:
+            pass
+    if not isinstance(data, dict):
+        return {"synced": [], "plain": None, "source": None, "matched": ""}
+    synced = parse_lrc(data.get("syncedLyrics"))
+    plain = data.get("plainLyrics") or None
+    return {
+        "synced": synced,
+        "plain": plain,
+        "source": "lrclib" if (synced or plain) else None,
+        "matched": f"{data.get('artist') or ''} - {data.get('name') or ''}".strip(" -"),
+    }
+
+
+# --------------------------------------------------------------------------
 # HTTP server
 # --------------------------------------------------------------------------
 
@@ -767,6 +824,18 @@ class Handler(BaseHTTPRequestHandler):
                     return self._send(200, {"query": q, "videos": videos})
                 except FetchError as e:
                     return self._json_error(424, str(e))
+                except Exception as e:  # noqa: BLE001
+                    return self._json_error(500, f"{type(e).__name__}: {e}")
+
+            if path == "/api/lyrics":
+                artist = (qs.get("artist", [""])[0]).strip()
+                title = (qs.get("title", [""])[0]).strip()
+                if not title and not artist:
+                    return self._json_error(400, "artist or title parameter required")
+                try:
+                    lyrics = cached("lyr:" + (artist + " " + title).lower(), 86400,
+                                    lambda: lrclib_lyrics(artist, title))
+                    return self._send(200, lyrics)
                 except Exception as e:  # noqa: BLE001
                     return self._json_error(500, f"{type(e).__name__}: {e}")
 
