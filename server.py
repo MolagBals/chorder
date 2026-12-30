@@ -691,6 +691,11 @@ class Handler(BaseHTTPRequestHandler):
                     self._send(200, f.read(), "text/html; charset=utf-8", raw=True)
                 return
 
+            if path == "/favicon.png":
+                with open(os_path("favicon.png"), "rb") as f:
+                    self._send(200, f.read(), "image/png", raw=True)
+                return
+
             if path == "/api/search":
                 q = (qs.get("q", [""])[0]).strip()
                 if not q:
