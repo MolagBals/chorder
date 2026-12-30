@@ -101,3 +101,9 @@ polite to the sources.
   A name-only card means the library genuinely has no diagram for that name.
 - UG "Pro/Guitar Pro" and "Video" results are marked *not renderable* and are
   not pretended to be text tabs.
+
+## License
+
+MITNC-1.0 — the **MIT + NO CLAUDE License**. MIT-style permissive terms for
+everyone, except Anthropic, PBC and its affiliates (see LICENSE for the full
+text). SPDX-License-Identifier: LicenseRef-MITNC-1.0
