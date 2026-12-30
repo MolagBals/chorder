@@ -1,0 +1,749 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Chorder — guitar chord viewer</title>
+<style>
+  :root{
+    --bg:#14161c; --bg2:#1c1f27; --bg3:#242836; --line:#32384a;
+    --fg:#e8eaf0; --fg2:#aab2c8; --accent:#f0a63c; --accent2:#5b8cff;
+    --ug:#f0a63c; --amdm:#5b8cff; --amdmone:#b07cff; --err:#ff6b6b; --ok:#5ad67d;
+    --mono:ui-monospace,'Cascadia Mono','JetBrains Mono',Consolas,Menlo,monospace;
+    /* amdm.one inline diagram theme vars */
+    --amdm-dg-plate:#2a2f3a; --amdm-dg-plate-text:#f2f4fa; --amdm-dg-line:rgba(232,234,240,.45);
+    --amdm-dg-dot:#f0a63c; --amdm-dg-dot-text:#14161c; --amdm-dg-mark:rgba(232,234,240,.6);
+  }
+  *{box-sizing:border-box}
+  *{scrollbar-width:thin;scrollbar-color:#3a4152 #171a21}
+  ::-webkit-scrollbar{width:10px;height:10px}
+  ::-webkit-scrollbar-track{background:#171a21}
+  ::-webkit-scrollbar-thumb{background:#3a4152;border-radius:5px}
+  ::-webkit-scrollbar-thumb:hover{background:#4a5268}
+  html,body{height:100%}
+  body{margin:0;background:var(--bg);color:var(--fg);font:15px/1.45 system-ui,'Segoe UI',Roboto,sans-serif;display:flex;flex-direction:column}
+  a{color:var(--accent2)}
+  button{background:var(--bg3);color:var(--fg);border:1px solid var(--line);border-radius:8px;padding:7px 14px;font:inherit;cursor:pointer}
+  button:hover{border-color:var(--accent)}
+  button:disabled{opacity:.45;cursor:default}
+  input,select{background:var(--bg2);color:var(--fg);border:1px solid var(--line);border-radius:8px;padding:8px 10px;font:inherit}
+  .badge{display:inline-block;padding:1px 8px;border-radius:20px;font-size:12px;font-weight:600;border:1px solid var(--line);color:var(--fg2)}
+  .b-ug{color:var(--ug);border-color:var(--ug)}
+  .b-amdm{color:var(--amdm);border-color:var(--amdm)}
+  .b-amdmone{color:var(--amdmone);border-color:var(--amdmone)}
+  .muted{color:var(--fg2)}
+  .err{color:var(--err)}
+  .ok{color:var(--ok)}
+
+  /* ---------- top bar / search ---------- */
+  header.top{padding:14px 20px;background:var(--bg2);border-bottom:1px solid var(--line);display:flex;gap:14px;align-items:center;flex-wrap:wrap}
+  header.top h1{font-size:19px;margin:0;letter-spacing:.5px}
+  header.top h1 span{color:var(--accent)}
+  .searchbar{display:flex;gap:8px;flex:1;min-width:280px}
+  .searchbar input{flex:1}
+  .srcs{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+  .srcs label{display:flex;gap:4px;align-items:center;font-size:13px;color:var(--fg2);cursor:pointer}
+
+  main{flex:1;display:flex;flex-direction:column;min-height:0}
+
+  /* ---------- search results ---------- */
+  #searchView{padding:18px 20px;overflow:auto}
+  .srcblock{margin-bottom:22px}
+  .srcblock h2{font-size:15px;margin:0 0 8px;display:flex;gap:8px;align-items:center}
+  .result{display:flex;gap:10px;align-items:center;padding:9px 12px;background:var(--bg2);border:1px solid var(--line);border-radius:10px;margin-bottom:6px;cursor:pointer}
+  .result:hover{border-color:var(--accent)}
+  .result.disabled{opacity:.5;cursor:default}
+  .result .r-title{font-weight:600}
+  .result .r-meta{font-size:12.5px;color:var(--fg2)}
+  .notfound{padding:26px;background:var(--bg2);border:1px solid var(--line);border-radius:12px;text-align:center}
+
+  /* ---------- song view ---------- */
+  #songView{display:none;flex-direction:column;flex:1;min-height:0;overflow-y:auto}
+  .songhead{padding:12px 20px;background:var(--bg2);border-bottom:1px solid var(--line)}
+  .songhead .row1{display:flex;gap:12px;align-items:baseline;flex-wrap:wrap}
+  .songhead h2{margin:0;font-size:20px}
+  .songhead .artist{color:var(--fg2);font-size:15px}
+  .songhead .row2{margin-top:6px;display:flex;gap:14px;flex-wrap:wrap;font-size:13px;color:var(--fg2);align-items:center}
+  .tuning{color:var(--fg);background:var(--bg3);border:1px solid var(--line);padding:2px 10px;border-radius:8px}
+  #sCover{width:44px;height:44px;border-radius:8px;object-fit:cover;border:1px solid var(--line)}
+  #sectionNav{display:none;gap:6px;flex-wrap:wrap;padding:8px 20px;background:var(--bg);border-bottom:1px solid var(--line)}
+  .secchip{padding:3px 10px;font-size:12.5px;border-radius:16px}
+  #recentWrap{margin-bottom:16px}
+  .recentchip{display:inline-flex;gap:6px;align-items:center;margin:0 6px 6px 0;padding:5px 12px;background:var(--bg2);border:1px solid var(--line);border-radius:18px;font-size:13px;cursor:pointer}
+  .recentchip:hover{border-color:var(--accent)}
+
+  .controls{display:flex;gap:18px;flex-wrap:wrap;align-items:center;padding:10px 20px;background:var(--bg);border-bottom:1px solid var(--line);position:sticky;top:0;z-index:30}
+  /* subpixel seam cover: while scrolling, a 1-2px hairline can open between
+     the sticky bar and the header above it (white tab content flashing
+     through). The opaque band above the bar hides it regardless of rounding. */
+  .controls::before{content:'';position:absolute;top:-4px;left:0;right:0;height:4px;background:var(--bg)}
+  .ctl{display:flex;gap:6px;align-items:center;font-size:13.5px;color:var(--fg2)}
+  .ctl b{color:var(--fg)}
+  .ctl input[type=range]{width:150px;accent-color:var(--accent)}
+
+  /* chord strip */
+  #chordStrip{display:flex;gap:10px;overflow-x:auto;padding:12px 20px;background:var(--bg2);border-bottom:1px solid var(--line);min-height:120px}
+  .chordcard{flex:0 0 auto;width:104px;background:#fff;border-radius:10px;padding:6px 4px 4px;text-align:center;color:#111;cursor:pointer;border:2px solid transparent}
+  .chordcard.dark{background:var(--bg3);color:var(--fg)}
+  .chordcard.active{border-color:var(--accent)}
+  .chordcard img{width:92px;height:96px;object-fit:contain;display:block;margin:0 auto}
+  .chordcard svg{width:92px;height:104px;display:block;margin:0 auto}
+  .chordcard .cname{font-weight:700;font-size:14px;margin-top:2px}
+  .chordcard .cfrets{font-size:10.5px;color:#555}
+  .chordcard.dark .cfrets{color:var(--fg2)}
+  .chordcard.nodiag{display:flex;flex-direction:column;justify-content:center;min-height:120px}
+  .stripnote{padding:4px 20px 10px;font-size:12px;color:var(--fg2);background:var(--bg2);border-bottom:1px solid var(--line)}
+
+  /* content pane — part of the single song-view scroll (sticky controls above) */
+  #contentPane{flex:none;padding:16px 24px 60px;font-family:var(--mono);font-size:14.5px;line-height:1.5;white-space:pre-wrap}
+  .row-section{display:inline-block;margin:16px 0 6px;padding:2px 12px;background:var(--bg3);border:1px solid var(--line);border-radius:20px;color:var(--accent);font-weight:700;font-family:system-ui,sans-serif;font-size:13px}
+  .row-chord{color:var(--accent);font-weight:700}
+  .row-chord .ch{cursor:pointer;border-bottom:1px dotted rgba(240,166,60,.5)}
+  .row-chord .ch:hover{background:rgba(240,166,60,.15);border-radius:4px}
+  .row-lyric{color:var(--fg)}
+  .row-tab{color:#7fd68a}
+  .row-blank{height:.7em}
+
+  /* play-along */
+  #playAlong{display:none;padding:14px 20px;background:var(--bg2);border-bottom:1px solid var(--line)}
+  #playAlong.open{display:block}
+  .pa-head{display:flex;gap:8px;margin-bottom:10px}
+  #paFrameWrap{position:relative;width:100%;max-width:640px;aspect-ratio:16/9;background:#000;border-radius:10px;overflow:hidden}
+  #paFrameWrap iframe{position:absolute;inset:0;width:100%;height:100%;border:0}
+  /* minimized: the iframe element is never moved in the DOM (playback keeps
+     running); it just becomes a small floating player over the app */
+  #playAlong.mini{padding:8px 20px}
+  #playAlong.mini #paList,#playAlong.mini #paNote{display:none}
+  #playAlong.mini .pa-head{margin-bottom:0}
+  #playAlong.mini #paFrameWrap{position:fixed;right:14px;bottom:14px;width:300px;max-width:60vw;z-index:120;box-shadow:0 6px 28px rgba(0,0,0,.65)}
+  .pa-list{margin-top:10px;max-width:640px}
+  .pa-item{padding:6px 10px;border-radius:8px;cursor:pointer;font-size:13.5px;display:flex;gap:8px}
+  .pa-item:hover{background:var(--bg3)}
+  .pa-item.sel{color:var(--accent)}
+  .pa-note{font-size:12px;color:var(--fg2);margin-top:8px;max-width:640px}
+
+  #songError{padding:30px 20px}
+  .spin{display:inline-block;width:14px;height:14px;border:2px solid var(--fg2);border-top-color:var(--accent);border-radius:50%;animation:sp 0.8s linear infinite;vertical-align:-2px}
+  @keyframes sp{to{transform:rotate(360deg)}}
+
+  @media (max-width:600px){
+    header.top{padding:10px 12px;gap:8px}
+    .controls{padding:8px 12px;gap:10px}
+    .ctl{flex-wrap:wrap}
+    .ctl input[type=range]{width:110px}
+    #sectionNav{padding:8px 12px}
+    #chordStrip{padding:10px 12px}
+    #contentPane{padding:12px 14px 40px}
+    .chordcard{width:88px}
+    .chordcard img,.chordcard svg{width:78px}
+    .songhead{padding:10px 12px}
+    #playAlong{padding:10px 12px}
+  }
+  /* Mobile: at the very top of a song everything renders fully; once scrolled
+     past the beginning, the search header hides and the control bar collapses
+     to a slim autoscroll-only strip (scroll back to top to restore). */
+  @media (max-width:600px){
+    body.mobile-collapsed header.top{display:none}
+    body.mobile-collapsed .controls{padding:5px 10px;gap:8px;flex-wrap:nowrap}
+    body.mobile-collapsed .controls .ctl:not(#ctlAs){display:none}
+    body.mobile-collapsed #ctlAs b{display:none}
+    body.mobile-collapsed #ctlAs #asReset{display:none}
+    body.mobile-collapsed #ctlAs label{display:none}
+    body.mobile-collapsed #ctlAs input[type=range]{width:90px}
+  }
+</style>
+</head>
+<body>
+
+<header class="top">
+  <h1>Chord<span>er</span></h1>
+  <div class="searchbar">
+    <input id="qInput" type="search" placeholder="Search a song or artist… (e.g. Wonderwall, Nirvana Smells Like Teen Spirit)" autocomplete="off">
+    <button id="searchBtn">Search</button>
+  </div>
+  <div class="srcs">
+    <label><input type="checkbox" id="srcUg" checked> Ultimate Guitar</label>
+    <label><input type="checkbox" id="srcAmdm" checked> amdm.ru</label>
+    <label><input type="checkbox" id="srcAmdmone" checked> amdm.one</label>
+    <label><input type="checkbox" id="fltUg" title="Hide Guitar Pro files, videos, and bass/ukulele/drum tabs from Ultimate Guitar results"> Guitar chords/tabs only (UG)</label>
+  </div>
+</header>
+
+<main>
+  <!-- ============ SEARCH VIEW ============ -->
+  <div id="searchView">
+    <p class="muted">Live results fetched from ultimate-guitar.com, amdm.ru and amdm.one. Nothing is cached server-side beyond a short request cache; if a source has no result or fails, it is shown as such.</p>
+    <div id="recentWrap" style="display:none"><span class="muted" style="font-size:13px">Recent:</span> <span id="recentChips"></span></div>
+    <div id="searchResults"></div>
+  </div>
+
+  <!-- ============ SONG VIEW ============ -->
+  <div id="songView">
+    <div class="songhead">
+      <div class="row1">
+        <button id="backBtn">← Back</button>
+        <img id="sCover" alt="" style="display:none">
+        <h2 id="sTitle"></h2>
+        <span class="artist" id="sArtist"></span>
+        <span id="sSourceBadge"></span>
+        <span id="sTypeBadge"></span>
+        <a id="sOrigLink" href="#" target="_blank" rel="noopener" class="muted" style="font-size:13px">open original ↗</a>
+        <select id="versionSel" style="display:none"></select>
+      </div>
+      <div class="row2">
+        <span class="tuning" id="sTuning"></span>
+        <span class="tuning" id="sCapo" style="display:none"></span>
+        <span id="sKey"></span>
+        <span id="sMeta"></span>
+      </div>
+    </div>
+
+    <div class="controls">
+      <div class="ctl">
+        <b>Transpose</b>
+        <button id="trDown" title="[">−1</button>
+        <select id="trSel" title="semitones"></select>
+        <button id="trUp" title="]">+1</button>
+        <button id="trReset">reset</button>
+        <span id="trVal">0 st</span>
+      </div>
+      <div class="ctl" id="ctlAs">
+        <b>Autoscroll</b>
+        <button id="asToggle" title="Space">▶ play</button>
+        <input type="range" id="asSpeed" min="1" max="40" step="1" value="20">
+        <span id="asSpeedVal">20 px/s</span>
+        <button id="asReset">↺ top</button>
+        <label style="display:flex;gap:4px;align-items:center"><input type="checkbox" id="asLoop" title="L"> loop</label>
+      </div>
+      <div class="ctl">
+        <b>Text</b>
+        <button id="fontDown">A−</button>
+        <span id="fontVal">15px</span>
+        <button id="fontUp">A+</button>
+      </div>
+      <div class="ctl">
+        <b>Play along</b>
+        <button id="paToggle">🎬 find video</button>
+      </div>
+    </div>
+    <div id="sectionNav"></div>
+
+    <div id="playAlong">
+      <div class="pa-head" id="paHead" style="display:none">
+        <button id="paMinBtn" title="keep playing in a small floating player">— minimize</button>
+        <button id="paCloseBtn" title="stop and close">✕ close</button>
+      </div>
+      <div id="paFrameWrap" style="display:none"><iframe id="paFrame" allow="fullscreen" allowfullscreen loading="lazy"></iframe></div>
+      <div class="pa-list" id="paList"></div>
+      <div class="pa-note" id="paNote"></div>
+    </div>
+
+    <div id="chordStrip"></div>
+    <div class="stripnote" id="stripNote"></div>
+
+    <div id="songError" style="display:none"></div>
+    <div id="contentPane"></div>
+  </div>
+</main>
+
+<script>
+"use strict";
+const $ = id => document.getElementById(id);
+const CH = "\x01", CE = "\x02";
+
+/* ---------------- transpose ---------------- */
+const SHARP = ['C','C#','D','D#','E','F','F#','G','G#','A','A#','B'];
+const FLAT  = ['C','Db','D','Eb','E','F','Gb','G','Ab','A','Bb','B'];
+const PC = {'C':0,'C#':1,'Db':1,'D':2,'D#':3,'Eb':3,'E':4,'F':5,'F#':6,'Gb':6,'G':7,
+            'G#':8,'Ab':8,'A':9,'A#':10,'Bb':10,'B':11};
+function transposeName(name, n){
+  const m = /^([A-G])([#b])?(.*)$/.exec(name.trim());
+  if(!m) return name;
+  const pc = PC[m[1] + (m[2]||'')];
+  if(pc === undefined) return name;
+  const tbl = n >= 0 ? SHARP : FLAT;
+  return tbl[((pc + n) % 12 + 12) % 12] + m[3];
+}
+
+/* ---------------- state ---------------- */
+let song = null;          // current tab payload
+let transpose = 0;
+let lastSearch = null;
+
+/* ---------------- search ---------------- */
+const SRC_LABEL = {ug:['Ultimate Guitar','b-ug'], amdm:['amdm.ru','b-amdm'], amdmone:['amdm.one','b-amdmone']};
+
+async function doSearch(){
+  const q = $('qInput').value.trim();
+  if(!q) return;
+  const sources = [];
+  if($('srcUg').checked) sources.push('ug');
+  if($('srcAmdm').checked) sources.push('amdm');
+  if($('srcAmdmone').checked) sources.push('amdmone');
+  if(!sources.length){ $('searchResults').innerHTML = '<div class="notfound">Enable at least one source.</div>'; return; }
+  $('searchResults').innerHTML = sources.map(s =>
+    `<div class="srcblock"><h2><span class="badge ${SRC_LABEL[s][1]}">${SRC_LABEL[s][0]}</span> <span class="muted" id="st-${s}"><span class="spin"></span> searching…</span></h2><div id="sr-${s}"></div></div>`).join('');
+  let data;
+  try{
+    const r = await fetch('/api/search?q=' + encodeURIComponent(q) + '&sources=' + sources.join(','));
+    data = await r.json();
+    if(!r.ok) throw new Error(data.error || ('HTTP ' + r.status));
+  }catch(e){
+    $('searchResults').innerHTML = `<div class="notfound err">Search failed: ${esc(e.message)}</div>`;
+    return;
+  }
+  lastSearch = data;
+  let anyOk = false, anyItems = 0;
+  for(const s of sources){
+    const res = data.results[s] || {status:'error', error:'no data', items:[]};
+    const stEl = $('st-' + s);
+    if(res.status !== 'ok'){
+      stEl.innerHTML = `<span class="err">source failed: ${esc(res.error || 'unknown error')}</span>`;
+      continue;
+    }
+    anyOk = true;
+    anyItems += (res.items || []).length;
+    const raw = (res.items || []).length;
+    const shown = visibleItems(s).length;
+    stEl.textContent = (shown < raw)
+      ? `${shown} of ${raw} results (filter on)`
+      : (raw ? `${raw} result${raw > 1 ? 's' : ''}` : 'no results');
+    renderItems(s);
+  }
+  if(!anyItems){
+    const msg = anyOk
+      ? `No song found on the selected source${sources.length>1?'s':''} for “${esc(q)}”.`
+      : `Search could not be completed — every selected source failed:`;
+    $('searchResults').insertAdjacentHTML('afterbegin',
+      `<div class="notfound"><b>${msg}</b><div class="muted" style="margin-top:6px">Try different spelling, or add the artist name.</div></div>`);
+  }
+}
+
+/* "guitar chords/tabs only" filter — keeps text guitar formats,
+   hides Guitar Pro files, videos, bass/ukulele/drum tabs */
+const GUITAR_TYPES = new Set(['Chords', 'Tabs', 'Official', 'Power']);
+function visibleItems(s){
+  const res = (lastSearch && lastSearch.results[s]) || {};
+  let items = res.items || [];
+  if(s === 'ug' && $('fltUg').checked){
+    items = items.filter(it => GUITAR_TYPES.has(it.type));
+  }
+  return items;
+}
+function renderItems(s){
+  const srEl = $('sr-' + s);
+  const raw = ((lastSearch.results[s] || {}).items || []).length;
+  const items = visibleItems(s);
+  if(!raw){
+    srEl.innerHTML = '<div class="muted" style="padding:6px 2px">Nothing found on this source.</div>';
+    return;
+  }
+  if(!items.length){
+    srEl.innerHTML = `<div class="muted" style="padding:6px 2px">All ${raw} results hidden by the “guitar chords/tabs only” filter.</div>`;
+    return;
+  }
+  srEl.innerHTML = items.map(it => {
+    const meta = [];
+    if(it.type) meta.push(esc(it.type));
+    if(it.votes != null) meta.push(it.votes + ' votes');
+    if(it.views != null) meta.push(it.views.toLocaleString('en-US') + ' plays');
+    if(it.rating) meta.push('★ ' + Number(it.rating).toFixed(2));
+    if(it.difficulty) meta.push(esc(it.difficulty));
+    if(it.tonality) meta.push('key ' + esc(it.tonality));
+    const dis = it.renderable === false;
+    return `<div class="result ${dis?'disabled':''}" data-s="${s}" data-url="${esc(it.url)}" title="${dis?'this tab type cannot be rendered as text':''}">
+      <span class="r-title">${esc(it.artist ? it.artist + ' — ' : '')}${esc(it.song)}</span>
+      <span class="r-meta">${meta.join(' · ')}</span>
+      ${dis?'<span class="badge">not renderable</span>':''}
+    </div>`;
+  }).join('');
+  srEl.querySelectorAll('.result:not(.disabled)').forEach(el => {
+    el.addEventListener('click', () => openSong(el.dataset.s, el.dataset.url));
+  });
+}
+$('fltUg').addEventListener('change', () => {
+  const res = lastSearch && lastSearch.results && lastSearch.results.ug;
+  if(!res || res.status !== 'ok') return;
+  const raw = (res.items || []).length;
+  const shown = visibleItems('ug').length;
+  $('st-ug').textContent = shown < raw
+    ? `${shown} of ${raw} results (filter on)`
+    : `${raw} result${raw > 1 ? 's' : ''}`;
+  renderItems('ug');
+});
+
+function esc(s){ return String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
+
+/* ---------------- song view ---------------- */
+async function openSong(source, url){
+  $('searchView').style.display = 'none';
+  $('songView').style.display = 'flex';
+  $('songView').scrollTop = 0;
+  $('songError').style.display = 'none';
+  $('contentPane').innerHTML = '<p class="muted"><span class="spin"></span> fetching tab…</p>';
+  $('chordStrip').innerHTML = '';
+  setTranspose(0);
+  closePlayAlong();
+  let data;
+  try{
+    const r = await fetch('/api/tab?source=' + encodeURIComponent(source) + '&url=' + encodeURIComponent(url));
+    data = await r.json();
+    if(!r.ok) throw new Error(data.error || ('HTTP ' + r.status));
+  }catch(e){
+    $('contentPane').innerHTML = '';
+    $('songError').style.display = 'block';
+    $('songError').innerHTML = `<div class="notfound err"><b>Could not load this tab.</b><div style="margin-top:8px">${esc(e.message)}</div>
+      <div class="muted" style="margin-top:8px">The source may be blocking automated access, or the page format changed. This is reported as-is — nothing is substituted.</div></div>`;
+    return;
+  }
+  song = Object.assign({source}, data);
+  // data.source is the full label ("ultimate-guitar"); keep the short API key
+  song.apiSource = source;
+  saveRecent();
+  renderSong();
+}
+
+function renderSong(){
+  const s = song;
+  $('sTitle').textContent = s.title || '(untitled)';
+  $('sArtist').textContent = s.artist || '';
+  const [lbl, cls] = SRC_LABEL[s.apiSource] || [s.source, ''];
+  $('sSourceBadge').innerHTML = `<span class="badge ${cls}">${esc(lbl)}</span>`;
+  $('sTypeBadge').innerHTML = s.type ? `<span class="badge">${esc(s.type)}</span>` : '';
+  $('sOrigLink').href = s.url;
+  // tuning
+  if(s.tuning && s.tuning.stated){
+    $('sTuning').textContent = `Tuning: ${s.tuning.name || 'Custom'} — ${s.tuning.value} (as stated by source)`;
+  }else{
+    $('sTuning').textContent = 'Tuning: Standard — E A D G B E (assumed; not stated by source)';
+  }
+  // capo — shown only when the tab states one
+  if(s.capo){
+    $('sCapo').style.display = '';
+    $('sCapo').textContent = `Capo ${s.capo} fret${s.capo > 1 ? 's' : ''}`;
+  }else{
+    $('sCapo').style.display = 'none';
+  }
+  // cover art — only when the source publishes one
+  const cov = $('sCover');
+  if(s.cover){
+    cov.style.display = '';
+    cov.src = s.cover;
+    cov.onerror = () => { cov.style.display = 'none'; };
+  }else{
+    cov.style.display = 'none';
+    cov.removeAttribute('src');
+  }
+  const keyNow = s.key ? transposeName(s.key, transpose) : '';
+  $('sKey').textContent = s.key ? `Key: ${keyNow}${transpose ? ' (transposed)' : ''}` : '';
+  const m = s.meta || {};
+  const metaBits = [];
+  if(m.rating) metaBits.push('★ ' + Number(m.rating).toFixed(2));
+  if(m.votes != null) metaBits.push(m.votes + ' votes');
+  if(m.difficulty) metaBits.push(esc(m.difficulty));
+  if(m.views) metaBits.push(Number(m.views).toLocaleString('en-US') + ' views');
+  if(m.author) metaBits.push('tab by ' + esc(m.author));
+  if(m.note) metaBits.push(`<span class="muted">${esc(m.note)}</span>`);
+  $('sMeta').innerHTML = metaBits.join(' · ');
+  // versions (UG)
+  const vs = $('versionSel');
+  if(s.versions && s.versions.length > 0){
+    const opts = s.versions.map(v => ({
+      url: v.url,
+      label: `${v.type || 'version'}${v.votes != null ? ' (' + v.votes + ')' : ''}`,
+      current: v.url === s.url
+    }));
+    if(!opts.some(o => o.current)){
+      opts.unshift({url: s.url, label: 'this tab', current: true});
+    }
+    vs.style.display = '';
+    vs.innerHTML = opts.map(o =>
+      `<option value="${esc(o.url)}">${esc(o.label)}${o.current ? ' — current' : ''}</option>`).join('');
+    vs.value = s.url;
+    vs.onchange = () => { if(vs.value !== song.url) openSong(song.apiSource, vs.value); };
+  }else{ vs.style.display = 'none'; }
+  renderStrip();
+  renderContent();
+}
+
+function transposedName(name){ return transpose ? transposeName(name, transpose) : name; }
+
+function renderStrip(){
+  const strip = $('chordStrip');
+  const names = (song.chords || []).map(c => c.name);
+  if(!names.length){ strip.innerHTML = '<span class="muted">No chords detected in this tab.</span>'; $('stripNote').textContent=''; return; }
+  strip.innerHTML = names.map((n, i) => {
+    const t = transposedName(n);
+    const orig = (song.chords[i] || {}).diagram || {};
+    let inner, cls = 'chordcard';
+    if(orig.kind === 'inline' && transpose === 0 && orig.svg){
+      inner = `<svg viewBox="${esc(orig.viewBox || '-2 0 242 289')}" role="img" aria-label="${esc(t)}">${orig.svg}</svg>`;
+      cls += ' dark';
+    }else{
+      inner = `<img src="/api/chordsvg?name=${encodeURIComponent(t)}" alt="${esc(t)} diagram" loading="lazy"
+               onerror="this.parentNode.classList.add('nodiag');this.remove();">`;
+    }
+    const frets = (orig.kind === 'inline' && transpose === 0 && orig.frets) ? orig.frets : '';
+    return `<div class="${cls}" data-i="${i}" title="${esc(t)}${frets?' — frets: '+esc(frets):''}">
+      ${inner}<div class="cname">${esc(t)}</div>
+      ${frets?`<div class="cfrets">${esc(frets)}</div>`:''}
+    </div>`;
+  }).join('');
+  strip.querySelectorAll('.chordcard').forEach(el => el.addEventListener('click', () => {
+    strip.querySelectorAll('.chordcard').forEach(x => x.classList.remove('active'));
+    el.classList.add('active');
+  }));
+  const inlineUsed = (song.chords||[]).some(c => c.diagram && c.diagram.kind === 'inline');
+  $('stripNote').textContent = inlineUsed && transpose === 0
+    ? 'Chord diagrams: fingerings as published on the source page (amdm.one).'
+    : 'Chord diagrams: amdm.ru chord library (standard fingerings for the named chord). A name-only card means the library has no diagram for that chord.';
+}
+
+function renderContent(){
+  const pane = $('contentPane');
+  const rows = song.rows || [];
+  let html = '', inChordBlock = false;
+  rows.forEach((r, ri) => {
+    if(r.t === 's'){
+      if(inChordBlock){ html += '</div>'; inChordBlock = false; }
+      html += `<div id="sec-${ri}"><span class="row-section">${esc(r.label)}</span></div>`;
+    }else if(r.t === 'chord'){
+      html += `<div class="row-chord">` + chordSpans(r.text) + `</div>`;
+    }else if(r.t === 'lyric'){
+      // lyric lines can carry inline chord markers — render them as chord spans
+      html += `<div class="row-lyric">${r.text.includes(CH) ? chordSpans(r.text) : esc(r.text)}</div>`;
+    }else if(r.t === 'tab'){
+      html += `<div class="row-tab">${esc(r.text)}</div>`;
+    }else{
+      html += `<div class="row-blank"> </div>`;
+    }
+  });
+  pane.innerHTML = html;
+  pane.querySelectorAll('.ch').forEach(el => el.addEventListener('click', () => {
+    const card = $('chordStrip').querySelector(`.chordcard[data-i="${el.dataset.i}"]`);
+    if(card){ card.classList.add('active'); card.scrollIntoView({block:'nearest', inline:'center', behavior:'smooth'}); }
+  }));
+  renderSectionNav();
+}
+
+function renderSectionNav(){
+  const nav = $('sectionNav');
+  nav.innerHTML = '';
+  const labels = [], seen = new Set();
+  (song.rows || []).forEach((r, i) => {
+    if(r.t === 's' && !seen.has(r.label)){ seen.add(r.label); labels.push({label: r.label, idx: i}); }
+  });
+  if(labels.length < 2){ nav.style.display = 'none'; return; }
+  nav.style.display = 'flex';
+  nav.innerHTML = labels.map(l =>
+    `<button class="secchip" data-idx="${l.idx}" title="jump to ${esc(l.label)}">${esc(l.label)}</button>`).join('');
+  nav.querySelectorAll('.secchip').forEach(b => b.addEventListener('click', () => {
+    const el = document.getElementById('sec-' + b.dataset.idx);
+    if(el) el.scrollIntoView({behavior: 'smooth', block: 'start'});
+  }));
+}
+
+function chordSpans(text){
+  // text contains \x01NAME\x02 markers; emit clickable chord spans with strip index
+  const names = (song.chords || []).map(c => c.name);
+  let out = '', i = 0;
+  const parts = text.split(/[\x01]([^\x02]*)[\x02]/);
+  for(let p = 0; p < parts.length; p++){
+    if(p % 2 === 1){
+      const idx = names.indexOf(parts[p]);
+      out += `<span class="ch" data-i="${idx >= 0 ? idx : ''}">${esc(transposedName(parts[p]))}</span>`;
+    }else{
+      out += esc(parts[p]);
+    }
+  }
+  return out;
+}
+
+/* ---------------- transpose ---------------- */
+function setTranspose(n){
+  transpose = Math.max(-12, Math.min(12, n));
+  $('trVal').textContent = (transpose > 0 ? '+' : '') + transpose + ' st';
+  $('trSel').value = String(transpose);
+  if(song){ renderStrip(); renderContent();
+    const keyNow = song.key ? transposeName(song.key, transpose) : '';
+    $('sKey').textContent = song.key ? `Key: ${keyNow}${transpose ? ' (transposed)' : ''}` : '';
+  }
+}
+(function initTranspose(){
+  const sel = $('trSel');
+  for(let n = -12; n <= 12; n++){
+    const o = document.createElement('option');
+    o.value = String(n);
+    o.textContent = (n > 0 ? '+' : '') + n;
+    sel.appendChild(o);
+  }
+  sel.value = '0';
+  sel.addEventListener('change', () => setTranspose(+sel.value));
+  $('trUp').addEventListener('click', () => setTranspose(transpose + 1));
+  $('trDown').addEventListener('click', () => setTranspose(transpose - 1));
+  $('trReset').addEventListener('click', () => setTranspose(0));
+})();
+
+/* ---------------- autoscroll ---------------- */
+let asRunning = false, asRAF = null, asLast = null, asPos = 0;
+function asStep(t){
+  if(!asRunning) return;
+  const pane = $('songView');
+  if(asLast != null){
+    const speed = +$('asSpeed').value;               // px per second
+    // clamp dt: browsers pause rAF in hidden tabs; without this, returning to
+    // the tab would jump by (time away × speed) pixels in one frame
+    const dt = Math.min(t - asLast, 100);
+    // Chrome quantizes scrollTop to integer pixels — accumulating fractions
+    // straight onto it stalls at slow speeds (e.g. 1 px/s never reaches a
+    // whole pixel). Keep the exact position as a float here, snap on write.
+    asPos += speed * dt / 1000;
+    pane.scrollTop = Math.floor(asPos);
+    // keep the mobile collapsed-bar state in sync while scrolling (scroll
+    // events can lag behind programmatic scrollTop changes)
+    document.body.classList.toggle('mobile-collapsed', pane.scrollTop > 12);
+    if(pane.scrollTop + pane.clientHeight >= pane.scrollHeight - 1){
+      if($('asLoop').checked){ pane.scrollTop = 0; asPos = 0; }
+      else{ stopScroll(); return; }
+    }
+  }
+  asLast = t;
+  asRAF = requestAnimationFrame(asStep);
+}
+function startScroll(){
+  asRunning = true; asLast = null;
+  asPos = $('songView').scrollTop;
+  $('asToggle').textContent = '⏸ pause';
+  asRAF = requestAnimationFrame(asStep);
+}
+function stopScroll(){
+  asRunning = false;
+  if(asRAF) cancelAnimationFrame(asRAF);
+  $('asToggle').textContent = '▶ play';
+}
+$('asToggle').addEventListener('click', () => asRunning ? stopScroll() : startScroll());
+$('asReset').addEventListener('click', () => {
+  $('songView').scrollTop = 0; asPos = 0;
+  document.body.classList.remove('mobile-collapsed');
+});
+/* Mobile: past the top of the song, collapse to a slim autoscroll-only bar */
+$('songView').addEventListener('scroll', () => {
+  document.body.classList.toggle('mobile-collapsed', $('songView').scrollTop > 12);
+}, {passive: true});
+$('asSpeed').addEventListener('input', () => { $('asSpeedVal').textContent = $('asSpeed').value + ' px/s'; });
+
+/* ---------------- text size ---------------- */
+let paneFont = parseInt(localStorage.getItem('chorder.font') || '15', 10);
+function applyFont(){
+  $('contentPane').style.fontSize = paneFont + 'px';
+  $('fontVal').textContent = paneFont + 'px';
+}
+$('fontDown').addEventListener('click', () => { paneFont = Math.max(11, paneFont - 1); localStorage.setItem('chorder.font', paneFont); applyFont(); });
+$('fontUp').addEventListener('click', () => { paneFont = Math.min(24, paneFont + 1); localStorage.setItem('chorder.font', paneFont); applyFont(); });
+applyFont();
+
+/* ---------------- recent songs (localStorage) ---------------- */
+function getRecent(){ try{ return JSON.parse(localStorage.getItem('chorder.recent') || '[]'); }catch(e){ return []; } }
+function saveRecent(){
+  if(!song || !song.url) return;
+  let r = getRecent().filter(x => x.url !== song.url);
+  r.unshift({title: song.title, artist: song.artist, source: song.apiSource, url: song.url});
+  localStorage.setItem('chorder.recent', JSON.stringify(r.slice(0, 8)));
+  renderRecent();
+}
+function renderRecent(){
+  const r = getRecent();
+  const wrap = $('recentWrap');
+  if(!r.length){ wrap.style.display = 'none'; return; }
+  wrap.style.display = '';
+  $('recentChips').innerHTML = r.map((x, i) =>
+    `<span class="recentchip" data-i="${i}" title="${esc(x.source)}">${esc(x.artist ? x.artist + ' — ' : '')}${esc(x.title)}</span>`).join('');
+  $('recentChips').querySelectorAll('.recentchip').forEach(el => el.addEventListener('click', () => {
+    const x = getRecent()[+el.dataset.i];
+    if(!x) return;
+    // tolerate entries saved with the full source label
+    const map = {'ultimate-guitar': 'ug', 'amdm.ru': 'amdm', 'amdm.one': 'amdmone'};
+    openSong(map[x.source] || x.source, x.url);
+  }));
+}
+renderRecent();
+
+/* ---------------- keyboard shortcuts ---------------- */
+document.addEventListener('keydown', e => {
+  const tag = (e.target.tagName || '').toLowerCase();
+  if(tag === 'input' || tag === 'select' || tag === 'textarea') return;
+  if(e.code === 'Space'){ e.preventDefault(); asRunning ? stopScroll() : startScroll(); }
+  else if(e.key === '['){ setTranspose(transpose - 1); }
+  else if(e.key === ']'){ setTranspose(transpose + 1); }
+  else if(e.key === 'l' || e.key === 'L'){ $('asLoop').checked = !$('asLoop').checked; }
+  else if(e.key === 'Escape'){ if($('playAlong').classList.contains('open')) closePlayAlong(); }
+});
+
+/* ---------------- play along (YouTube) ---------------- */
+let paVideos = [];
+let paMini = false;
+function closePlayAlong(){
+  $('playAlong').classList.remove('open');
+  $('playAlong').classList.remove('mini');
+  $('paHead').style.display = 'none';
+  $('paFrame').src = 'about:blank';
+  $('paFrameWrap').style.display = 'none';
+  paMini = false;
+  $('paMinBtn').innerText = '— minimize';
+}
+function setPaMini(on){
+  paMini = on;
+  $('playAlong').classList.toggle('mini', on);
+  $('paMinBtn').innerText = on ? '⤢ expand' : '— minimize';
+}
+$('paMinBtn').addEventListener('click', () => setPaMini(!paMini));
+$('paCloseBtn').addEventListener('click', closePlayAlong);
+$('paToggle').addEventListener('click', async () => {
+  const panel = $('playAlong');
+  if(panel.classList.contains('open')){ closePlayAlong(); return; }
+  panel.classList.add('open');
+  $('paHead').style.display = 'flex';
+  if(!song) return;
+  const q = song.youtube_query || [song.artist, song.title].filter(Boolean).join(' ');
+  $('paNote').innerHTML = `<span class="spin"></span> searching YouTube for “${esc(q)}”…`;
+  $('paList').innerHTML = '';
+  $('paFrameWrap').style.display = 'none';
+  try{
+    const r = await fetch('/api/youtube?q=' + encodeURIComponent(q));
+    const data = await r.json();
+    if(!r.ok) throw new Error(data.error || ('HTTP ' + r.status));
+    paVideos = data.videos || [];
+    if(!paVideos.length){
+      $('paNote').innerHTML = `No YouTube results for “${esc(q)}”. Nothing is embedded rather than guessing an unrelated video.`;
+      return;
+    }
+    $('paNote').innerHTML = `YouTube search results for “${esc(q)}” — first result embedded; play-along reference only.`;
+    $('paList').innerHTML = paVideos.map((v, i) =>
+      `<div class="pa-item ${i===0?'sel':''}" data-i="${i}"><span>${i===0?'▶':' '}</span><span>${esc(v.title)}</span><span class="muted">${esc(v.channel)}${v.duration?' · '+esc(v.duration):''}</span></div>`).join('');
+    $('paList').querySelectorAll('.pa-item').forEach(el => el.addEventListener('click', () => {
+      $('paList').querySelectorAll('.pa-item').forEach(x => x.classList.remove('sel'));
+      el.classList.add('sel');
+      embedVideo(paVideos[+el.dataset.i].id);
+    }));
+    embedVideo(paVideos[0].id);
+  }catch(e){
+    $('paNote').innerHTML = `<span class="err">YouTube lookup failed: ${esc(e.message)}</span>`;
+  }
+});
+function embedVideo(id){
+  $('paFrameWrap').style.display = 'block';
+  $('paFrame').src = 'https://www.youtube.com/embed/' + encodeURIComponent(id);
+}
+
+/* ---------------- nav ---------------- */
+$('searchBtn').addEventListener('click', doSearch);
+$('qInput').addEventListener('keydown', e => { if(e.key === 'Enter') doSearch(); });
+$('backBtn').addEventListener('click', () => {
+  stopScroll();
+  document.body.classList.remove('mobile-collapsed');
+  $('songView').style.display = 'none';
+  $('searchView').style.display = 'block';
+});
+</script>
+</body>
+</html>
