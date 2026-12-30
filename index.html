@@ -782,10 +782,18 @@ function karReset(){
   karCurEl = null;
 }
 
+// Latin/Cyrillic confusables that LRCLIB (and some tabs) mix into Russian text —
+// folded to one canonical form so "тeбe" (Latin e) matches "тебе" (Cyrillic e).
+const KAR_CONF = {
+  'а':'a','с':'c','е':'e','о':'o','р':'p','х':'x','у':'y','ё':'e',  // Cyrillic lookalikes -> Latin
+  'a':'a','c':'c','e':'e','o':'o','p':'p','x':'x','y':'y',           // Latin identity
+  'b':'в','h':'н','k':'к','m':'м','t':'т'                            // Latin standing in for Cyrillic capitals
+};
 function karNorm(s){
   return String(s || '').toLowerCase()
     .replace(/\x01[^\x02]*\x02/g, '')     // strip inline chord markers
     .replace(/[^\p{L}\p{N} ]+/gu, '')     // keep letters/digits/space only
+    .replace(/[асеорхуёaceopxybhkmt]/g, ch => KAR_CONF[ch] || ch)  // fold homoglyphs
     .replace(/\s+/g, ' ').trim();
 }
 
@@ -815,6 +823,7 @@ function karBuildTimeline(lines){
   let j = 0;
   for(let i = 0; i < n; i++){
     if(!rowTexts[i]) continue;
+    // 1) single-line match within a lookahead window
     let best = -1, bestSim = 0;
     for(let k = j; k < Math.min(j + 8, normSync.length); k++){
       if(!normSync[k]) continue;
@@ -822,7 +831,23 @@ function karBuildTimeline(lines){
       const sim = karTokSim(rowTexts[i], normSync[k]);
       if(sim > bestSim){ best = k; bestSim = sim; }
     }
-    if(best >= 0 && bestSim >= 0.7){ tl.push({el: lines[i], t: synced[best].t}); j = best + 1; }
+    if(best >= 0 && bestSim >= 0.7){ tl.push({el: lines[i], t: synced[best].t}); j = best + 1; continue; }
+    // 2) fallback: LRCLIB split this sheet line across several of its own lines —
+    //    merge consecutive LRCLIB lines from j until token overlap is strong.
+    const sheetTok = new Set(rowTexts[i].split(' '));
+    const merged = new Set();
+    let mBest = 0, mK = 0;
+    for(let k = 1; k <= 6 && j + k <= normSync.length; k++){
+      const seg = normSync[j + k - 1];
+      if(seg) seg.split(' ').forEach(t => merged.add(t));
+      let inter = 0;
+      sheetTok.forEach(t => { if(merged.has(t)) inter++; });
+      const uni = sheetTok.size + merged.size - inter;
+      const sim = uni ? inter / uni : 0;
+      if(sim > mBest){ mBest = sim; mK = k; }
+      if(mBest >= 0.999) break;
+    }
+    if(mK > 0 && mBest >= 0.7){ tl.push({el: lines[i], t: synced[j].t}); j += mK; }
   }
   return tl;
 }
