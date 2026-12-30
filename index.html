@@ -276,6 +276,12 @@ const SRC_LABEL = {ug:['Ultimate Guitar','b-ug'], amdm:['amdm.ru','b-amdm'], amd
 async function doSearch(){
   const q = $('qInput').value.trim();
   if(!q) return;
+  // A new search always lands on the results view — even when a song is open
+  stopScroll();
+  $('songView').style.display = 'none';
+  $('songView').scrollTop = 0;
+  document.body.classList.remove('mobile-collapsed');
+  $('searchView').style.display = 'block';
   const sources = [];
   if($('srcUg').checked) sources.push('ug');
   if($('srcAmdm').checked) sources.push('amdm');
