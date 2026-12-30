@@ -246,6 +246,7 @@
         <button id="karToggle" title="line-follow highlight (K)">🎤 off</button>
         <input type="range" id="karPace" min="1" max="20" step="0.5" value="3" title="pace: seconds per line" style="display:none;width:64px">
         <span id="karPaceVal" class="muted" style="display:none;font-size:12px">3s/line</span>
+        <label style="display:flex;gap:4px;align-items:center" title="experimental: estimate the pace from song length ÷ lyric word count (needs play-along open for the length)"><input type="checkbox" id="karNatural"> natural (exp)</label>
         <span id="karStatus" class="muted" style="font-size:12px"></span>
       </div>
       <div class="ctl">
@@ -745,6 +746,7 @@ let karRAF = null;
 let karLastTs = 0;
 let karPaceClock = 0;
 let karPace = 3;            // seconds per line (paced mode)
+let karNatural = false;     // experimental: estimate pace from song length ÷ word count
 let karCurEl = null;
 let karBarEl = null;
 
@@ -825,6 +827,51 @@ function karBuildTimeline(lines){
   return tl;
 }
 
+// Song length in seconds — from the playing player, else from play-along search metadata.
+function karDurationSec(){
+  try{ if(paPlayer && paPlayer.getDuration){ const d = paPlayer.getDuration(); if(d > 0) return d; } }catch(e){}
+  const vids = paVideos || [];
+  for(const v of vids){
+    if(v.duration){
+      const parts = String(v.duration).split(':').map(Number);
+      if(parts.length >= 2 && parts.every(x => !isNaN(x))){
+        let s = 0; for(const p of parts) s = s * 60 + p;
+        if(s > 0) return s;
+      }
+    }
+  }
+  return 0;
+}
+
+const KAR_INSTR_RE = /\b(solo|interlude|instrumental|break|coda|vamp|проигрыш|соло|инструментал)\b/i;
+
+// Experimental "natural pace": spread the song's total length over its lyric word
+// count (seconds/word), give each line words×rate with a small floor, and add extra
+// weight to instrumental-ish lines. A rough estimate — better than a flat
+// seconds-per-line because it respects lyric density, but not real timing.
+function karNaturalTimeline(lines, durSec){
+  if(!durSec || !lines.length || !song) return null;
+  const rowTexts = (song.rows || []).filter(r => r.t === 'lyric').map(r => r.text.replace(/\x01[^\x02]*\x02/g, ''));
+  const n = Math.min(lines.length, rowTexts.length);
+  if(!n) return null;
+  const words = [];
+  let totalWords = 0;
+  for(let i = 0; i < n; i++){
+    const w = rowTexts[i].trim().split(/\s+/).filter(Boolean).length;
+    words.push(w); totalWords += w;
+  }
+  if(!totalWords) return null;
+  const spw = durSec / totalWords;
+  const starts = [], durations = [];
+  let total = 0;
+  for(let i = 0; i < n; i++){
+    let d = Math.max(1.2, words[i] * spw);          // floor so short lines don't flash
+    if(KAR_INSTR_RE.test(rowTexts[i])) d *= 1.6;    // extra weight for instrumental lines
+    starts.push(total); total += d; durations.push(d);
+  }
+  return { starts, durations, total, n, durSec, totalWords };
+}
+
 function karCanSync(tl){
   return tl.length > 3 && paPlayer && typeof paPlayer.getCurrentTime === 'function'
     && typeof paPlayer.getPlayerState === 'function' && paPlayer.getPlayerState() === 1;
@@ -849,8 +896,10 @@ function karFrame(ts){
   const sr = songView.getBoundingClientRect();
   const tl = karBuildTimeline(lines);
   const synced = karCanSync(tl);
-  $('karPace').style.display = synced ? 'none' : '';
-  $('karPaceVal').style.display = synced ? 'none' : '';
+  const durSec = karNatural ? karDurationSec() : 0;
+  const natActive = !synced && karNatural && durSec > 0;
+  $('karPace').style.display = (synced || natActive) ? 'none' : '';
+  $('karPaceVal').style.display = (synced || natActive) ? 'none' : '';
   let cur = null;   // {el, prog}: the line the bar is on + its horizontal fill progress
 
   if(synced){
@@ -866,16 +915,30 @@ function karFrame(ts){
   }else{
     karPaceClock += dt;
     const n = lines.length;
-    const x = karPaceClock / karPace;
-    let i = Math.floor(x);
-    if(i >= n - 1){ i = n - 1; karPaceClock = (n - 1) * karPace; }   // hold at the last line
-    const prog = (i >= n - 1) ? 1 : Math.min(1, Math.max(0, x - i));
-    cur = {el: lines[i], prog};
-    const hasTiming = karLyrics && karLyrics.synced && karLyrics.synced.length;
-    const suffix = !hasTiming ? ' · no timing found'
-                 : tl.length <= 3 ? ' (no timing match)'
-                 : ' (no video playing)';
-    $('karStatus').textContent = '♪ paced · ' + karPace + 's/line' + suffix;
+    const nat = natActive ? karNaturalTimeline(lines, durSec) : null;
+    let i, prog;
+    if(nat){
+      if(karPaceClock >= nat.total){ i = n - 1; prog = 1; karPaceClock = nat.total; }
+      else {
+        i = 0;
+        for(let k = 0; k < nat.n; k++){ if(nat.starts[k] <= karPaceClock) i = k; else break; }
+        prog = Math.min(1, Math.max(0, (karPaceClock - nat.starts[i]) / nat.durations[i]));
+      }
+      cur = {el: lines[i], prog};
+      $('karStatus').textContent = '♪ natural (exp) · ~' + Math.round(nat.durSec) + 's / ' + nat.totalWords + ' words';
+    }else{
+      const x = karPaceClock / karPace;
+      i = Math.floor(x);
+      if(i >= n - 1){ i = n - 1; karPaceClock = (n - 1) * karPace; }   // hold at the last line
+      prog = (i >= n - 1) ? 1 : Math.min(1, Math.max(0, x - i));
+      cur = {el: lines[i], prog};
+      const hasTiming = karLyrics && karLyrics.synced && karLyrics.synced.length;
+      const suffix = !hasTiming ? ' · no timing found'
+                   : tl.length <= 3 ? ' (no timing match)'
+                   : karNatural ? ' (natural needs play-along)'
+                   : ' (no video playing)';
+      $('karStatus').textContent = '♪ paced · ' + karPace + 's/line' + suffix;
+    }
   }
 
   if(cur){
@@ -934,6 +997,7 @@ $('karPace').addEventListener('input', () => {
   karPace = parseFloat($('karPace').value) || 3;
   $('karPaceVal').textContent = karPace + 's/line';
 });
+$('karNatural').addEventListener('change', () => { karNatural = $('karNatural').checked; });
 
 /* ---------------- play along (YouTube IFrame API + auto-fallback) ----------------
    Official music videos are frequently embedding-disabled ("This video is
