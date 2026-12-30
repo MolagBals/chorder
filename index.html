@@ -126,6 +126,18 @@
   .pa-item.sel{color:var(--accent)}
   .pa-note{font-size:12px;color:var(--fg2);margin-top:8px;max-width:640px}
   .pa-fail{color:#ff8f7a;font-size:12px;white-space:nowrap}
+  /* thumbnail card shown when every result fails to embed */
+  .pa-fallback{display:flex;gap:14px;align-items:center;max-width:640px;margin-top:10px;padding:12px;background:var(--bg2);border:1px solid var(--line);border-radius:12px;text-decoration:none;color:var(--fg)}
+  .pa-fallback:hover{border-color:var(--accent)}
+  .pf-thumb{position:relative;flex:0 0 220px;aspect-ratio:16/9;border-radius:8px;overflow:hidden;background:#000}
+  .pf-thumb img{width:100%;height:100%;object-fit:cover;display:block}
+  .pf-play{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;font-size:34px;color:#fff;text-shadow:0 2px 8px rgba(0,0,0,.6);background:rgba(0,0,0,.18);transition:background .15s}
+  .pa-fallback:hover .pf-play{background:rgba(0,0,0,.04)}
+  .pf-info{min-width:0;display:flex;flex-direction:column;gap:3px}
+  .pf-title{font-weight:700;font-size:14.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .pf-meta{font-size:12.5px;color:var(--fg2)}
+  .pf-watch{align-self:flex-start;margin-top:5px;padding:5px 12px;border-radius:8px;background:var(--accent);color:#1a1205;font-weight:700;font-size:13px}
+  .pf-msg{margin-top:8px;font-size:12.5px;color:var(--fg2);max-width:640px;line-height:1.45}
 
   #songError{padding:30px 20px}
   .spin{display:inline-block;width:14px;height:14px;border:2px solid var(--fg2);border-top-color:var(--accent);border-radius:50%;animation:sp 0.8s linear infinite;vertical-align:-2px}
@@ -245,6 +257,7 @@
         <button id="paCloseBtn" title="stop and close">✕ close</button>
       </div>
       <div id="paFrameWrap" style="display:none"><div id="paFrameBox"></div></div>
+      <div id="paFallback" style="display:none"></div>
       <div class="pa-list" id="paList"></div>
       <div class="pa-note" id="paNote"></div>
     </div>
@@ -746,6 +759,7 @@ function closePlayAlong(){
   $('paHead').style.display = 'none';
   destroyPaPlayer();
   $('paFrameWrap').style.display = 'none';
+  paHideFallback();
   paMini = false;
   paAuto = false;
   $('paMinBtn').innerText = '— minimize';
@@ -774,6 +788,7 @@ function paTryVideo(idx, auto){
   const v = paVideos[idx];
   if(!v) return;
   paAuto = !!auto;
+  paHideFallback();
   paSelMarker(idx);
   $('paFrameWrap').style.display = 'block';
   $('paNote').innerHTML = (auto && idx > 0)
@@ -800,21 +815,43 @@ function paTryVideo(idx, auto){
     $('paNote').innerHTML = `Playing result ${idx + 1} of ${paVideos.length} (plain embed — ${esc(err.message)}).`;
   });
 }
+/* Thumbnail card for videos that can't be embedded: YouTube's official
+   thumbnail + a tap-through to the watch page (no embed, no proxy). */
+function paShowFallback(v, msg){
+  const id = encodeURIComponent(v.id);
+  const watch = `https://www.youtube.com/watch?v=${id}`;
+  const maxres = `https://img.youtube.com/vi/${id}/maxresdefault.jpg`;
+  const hq = `https://img.youtube.com/vi/${id}/hqdefault.jpg`;
+  $('paFallback').innerHTML =
+    `<a class="pa-fallback" href="${watch}" target="_blank" rel="noopener" title="open on YouTube">` +
+      `<span class="pf-thumb"><img src="${maxres}" alt="" onerror="this.onerror=null;this.src='${hq}'"><span class="pf-play">▶</span></span>` +
+      `<span class="pf-info">` +
+        `<span class="pf-title">${esc(v.title || 'YouTube video')}</span>` +
+        `<span class="pf-meta">${esc(v.channel || '')}${v.duration ? ' · ' + esc(v.duration) : ''}</span>` +
+        `<span class="pf-watch">▶ Watch on YouTube ↗</span>` +
+      `</span>` +
+    `</a>` +
+    (msg ? `<div class="pf-msg">${msg}</div>` : '');
+  $('paFallback').style.display = 'block';
+}
+function paHideFallback(){
+  $('paFallback').style.display = 'none';
+  $('paFallback').innerHTML = '';
+}
 function paOnError(idx, code){
   paMarkFail(idx);
   if(paAuto && idx + 1 < paVideos.length){
     paTryVideo(idx + 1, true);
     return;
   }
-  if(paAuto) $('paFrameWrap').style.display = 'none'; // pool exhausted — a broken player adds nothing
-  const first = paVideos[0] || {};
-  const watch = first.id ? `https://www.youtube.com/watch?v=${encodeURIComponent(first.id)}` : '';
-  const search = `https://www.youtube.com/results?search_query=${encodeURIComponent(paQuery)}`;
-  $('paNote').innerHTML = paAuto
-    ? `None of the ${paVideos.length} results can be embedded — YouTube restricts embedding for these. ` +
-      (watch ? `<a href="${watch}" target="_blank" rel="noopener">Watch “${esc(first.title)}” on YouTube ↗</a> · ` : '') +
-      `<a href="${search}" target="_blank" rel="noopener">search YouTube ↗</a> — or pick a live/acoustic/cover version below.`
-    : `This video can't be embedded (error ${code}). Pick another result below.`;
+  // Not advancing: pool exhausted (auto) or a manual pick failed -> thumbnail card
+  const v = paAuto ? (paVideos[0] || paVideos[idx]) : paVideos[idx];
+  if(paAuto) $('paFrameWrap').style.display = 'none'; // a broken player adds nothing
+  const msg = paAuto
+    ? `Sorry, youtube sucks so some embeds will always fail — none of the ${paVideos.length} results${paQuery ? ` for “${esc(paQuery)}”` : ''} can be embedded here. Tap the card to watch on YouTube, or pick another version below.`
+    : `Sorry, youtube sucks so some embeds will always fail — this video can't be embedded here (error ${code}). Tap the card to watch on YouTube, or pick another version below.`;
+  if(v) paShowFallback(v, msg);
+  $('paNote').innerHTML = '';
 }
 $('paMinBtn').addEventListener('click', () => setPaMini(!paMini));
 $('paCloseBtn').addEventListener('click', closePlayAlong);
