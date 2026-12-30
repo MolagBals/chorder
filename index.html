@@ -45,6 +45,7 @@
   .searchbar input{flex:1}
   .srcs{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
   .srcs label{display:flex;gap:4px;align-items:center;font-size:13px;color:var(--fg2);cursor:pointer}
+  .srcs select{padding:4px 8px;font-size:13px}
 
   main{flex:1;display:flex;flex-direction:column;min-height:0}
 
@@ -167,7 +168,13 @@
     <label><input type="checkbox" id="srcUg" checked> Ultimate Guitar</label>
     <label><input type="checkbox" id="srcAmdm" checked> amdm.ru</label>
     <label><input type="checkbox" id="srcAmdmone" checked> amdm.one</label>
-    <label><input type="checkbox" id="fltUg" title="Hide Guitar Pro files, videos, and bass/ukulele/drum tabs from Ultimate Guitar results"> Guitar chords/tabs only (UG)</label>
+    <label title="Filter Ultimate Guitar results by instrument">UG:
+      <select id="fltUg">
+        <option value="all">All types</option>
+        <option value="guitar">Guitar (chords/tabs)</option>
+        <option value="bass">Bass tabs</option>
+      </select>
+    </label>
   </div>
 </header>
 
@@ -314,7 +321,7 @@ async function doSearch(){
     const raw = (res.items || []).length;
     const shown = visibleItems(s).length;
     stEl.textContent = (shown < raw)
-      ? `${shown} of ${raw} results (filter on)`
+      ? `${shown} of ${raw} results${ugFilterNote()}`
       : (raw ? `${raw} result${raw > 1 ? 's' : ''}` : 'no results');
     renderItems(s);
   }
@@ -327,14 +334,23 @@ async function doSearch(){
   }
 }
 
-/* "guitar chords/tabs only" filter — keeps text guitar formats,
-   hides Guitar Pro files, videos, bass/ukulele/drum tabs */
-const GUITAR_TYPES = new Set(['Chords', 'Tabs', 'Official', 'Power']);
+/* UG instrument filter — guitar keeps the text chord/tab formats
+   (Chords/Tabs/Official/Power, hides Guitar Pro/Video/bass/ukulele/drum);
+   bass keeps Bass Tabs; 'all' shows everything the source returned */
+const UG_TYPES = {
+  guitar: new Set(['Chords', 'Tabs', 'Official', 'Power']),
+  bass: new Set(['Bass Tabs']),
+};
+function ugFilterNote(){
+  const v = $('fltUg').value;
+  return v === 'guitar' ? ' (guitar only)' : v === 'bass' ? ' (bass only)' : '';
+}
 function visibleItems(s){
   const res = (lastSearch && lastSearch.results[s]) || {};
   let items = res.items || [];
-  if(s === 'ug' && $('fltUg').checked){
-    items = items.filter(it => GUITAR_TYPES.has(it.type));
+  if(s === 'ug' && $('fltUg').value !== 'all'){
+    const allowed = UG_TYPES[$('fltUg').value];
+    items = items.filter(it => allowed.has(it.type));
   }
   return items;
 }
@@ -347,7 +363,7 @@ function renderItems(s){
     return;
   }
   if(!items.length){
-    srEl.innerHTML = `<div class="muted" style="padding:6px 2px">All ${raw} results hidden by the “guitar chords/tabs only” filter.</div>`;
+    srEl.innerHTML = `<div class="muted" style="padding:6px 2px">All ${raw} results hidden by the UG instrument filter${esc(ugFilterNote().trim() ? ' — ' + ugFilterNote().trim() : '')}.</div>`;
     return;
   }
   srEl.innerHTML = items.map(it => {
@@ -375,7 +391,7 @@ $('fltUg').addEventListener('change', () => {
   const raw = (res.items || []).length;
   const shown = visibleItems('ug').length;
   $('st-ug').textContent = shown < raw
-    ? `${shown} of ${raw} results (filter on)`
+    ? `${shown} of ${raw} results${ugFilterNote()}`
     : `${raw} result${raw > 1 ? 's' : ''}`;
   renderItems('ug');
 });
