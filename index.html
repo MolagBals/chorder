@@ -745,7 +745,7 @@ let karRAF = null;
 let karLastTs = 0;
 let karPaceClock = 0;
 let karPace = 3;            // seconds per line (paced mode)
-let karCurIdx = -1;
+let karCurEl = null;
 let karBarEl = null;
 
 function karBar(){
@@ -777,7 +777,7 @@ function karReset(){
   karSongKey = null;
   karLyrics = null;
   karPaceClock = 0;
-  karCurIdx = -1;
+  karCurEl = null;
 }
 
 function karNorm(s){
@@ -814,10 +814,10 @@ function karCanSync(tl){
     && typeof paPlayer.getPlayerState === 'function' && paPlayer.getPlayerState() === 1;
 }
 
-function karHighlight(idx, lines){
-  if(karCurIdx >= 0 && karCurIdx !== idx && lines[karCurIdx]) lines[karCurIdx].classList.remove('kar-cur');
-  if(idx >= 0 && lines[idx] && !lines[idx].classList.contains('kar-cur')) lines[idx].classList.add('kar-cur');
-  karCurIdx = idx;
+function karHighlight(el){
+  if(karCurEl && karCurEl !== el) karCurEl.classList.remove('kar-cur');
+  if(el && !el.classList.contains('kar-cur')) el.classList.add('kar-cur');
+  karCurEl = el;
 }
 
 function karFrame(ts){
@@ -830,13 +830,12 @@ function karFrame(ts){
   const lines = Array.from(contentPane.querySelectorAll('.row-lyric'));
   if(!lines.length){ $('karStatus').textContent = 'no lyric lines to follow'; return; }
 
-  const cr = contentPane.getBoundingClientRect();
   const sr = songView.getBoundingClientRect();
   const tl = karBuildTimeline(lines);
   const synced = karCanSync(tl);
   $('karPace').style.display = synced ? 'none' : '';
   $('karPaceVal').style.display = synced ? 'none' : '';
-  let pos = null;
+  let cur = null;   // {el, prog}: the line the bar is on + its horizontal fill progress
 
   if(synced){
     const v = paPlayer.getCurrentTime();
@@ -844,14 +843,8 @@ function karFrame(ts){
     for(let i = 0; i < tl.length; i++){ if(tl[i].t <= v) seg = i; else break; }
     if(seg >= 0){
       const a = tl[seg], b = tl[seg + 1];
-      const aB = a.el.getBoundingClientRect().bottom;
-      if(b){
-        const bB = b.el.getBoundingClientRect().bottom;
-        const prog = Math.min(1, Math.max(0, (v - a.t) / Math.max(0.001, b.t - a.t)));
-        pos = {top: aB + (bB - aB) * prog, idx: prog < 0.5 ? seg : seg + 1};
-      }else{
-        pos = {top: aB, idx: seg};
-      }
+      const prog = b ? Math.min(1, Math.max(0, (v - a.t) / Math.max(0.001, b.t - a.t))) : 0;
+      cur = {el: a.el, prog};   // bar + highlight use the matched element (fixes the lag)
     }
     $('karStatus').textContent = '♪ synced' + (karLyrics && karLyrics.matched ? ' · ' + karLyrics.matched : '');
   }else{
@@ -861,35 +854,36 @@ function karFrame(ts){
     let i = Math.floor(x);
     if(i >= n - 1){ i = n - 1; karPaceClock = (n - 1) * karPace; }   // hold at the last line
     const prog = Math.min(1, Math.max(0, x - i));
-    const aB = lines[i].getBoundingClientRect().bottom;
-    let top = aB, idx = i;
-    if(i < n - 1){
-      const bB = lines[i + 1].getBoundingClientRect().bottom;
-      top = aB + (bB - aB) * prog;
-      idx = prog < 0.5 ? i : i + 1;
-    }
-    pos = {top, idx};
+    cur = {el: lines[i], prog};
     const hasTiming = karLyrics && karLyrics.synced && karLyrics.synced.length;
     const suffix = !hasTiming ? ' · no timing found'
-                 : tl.length <= 3 ? ' (timing didn’t match)'
+                 : tl.length <= 3 ? ' (no timing match)'
                  : ' (no video playing)';
     $('karStatus').textContent = '♪ paced · ' + karPace + 's/line' + suffix;
   }
 
-  if(pos){
+  if(cur){
+    // one smooth autoscroll FIRST: keep the current line ~30% from the top, gliding with the pace
+    const r0 = cur.el.getBoundingClientRect();
+    const targetTop = sr.top + sr.height * 0.3;
+    const diff = r0.top - targetTop;
+    if(Math.abs(diff) > 2) songView.scrollTop += diff * 0.12;
+    // fresh rect AFTER the scroll adjustment so the underline sits exactly under the line
+    const r = cur.el.getBoundingClientRect();
+    // measure the line's text extent so the underline sweeps across the words
+    let fillLeft = r.left, fillW = r.width;
+    try{
+      const range = document.createRange();
+      range.selectNodeContents(cur.el);
+      const tr = range.getBoundingClientRect();
+      if(tr.width > 1){ fillLeft = tr.left; fillW = tr.width; }
+    }catch(e){}
     const b = karBar();
     b.style.display = 'block';
-    b.style.top = pos.top + 'px';
-    b.style.left = cr.left + 'px';
-    b.style.width = cr.width + 'px';
-    karHighlight(pos.idx, lines);
-    // gentle auto-scroll FORWARD only — never fights you when you scroll up to peek
-    const el = lines[pos.idx];
-    if(el){
-      const r = el.getBoundingClientRect();
-      const m = 70;
-      if(r.bottom > sr.bottom - m) songView.scrollTop += r.bottom - (sr.bottom - m);
-    }
+    b.style.top = r.bottom + 'px';              // underline sits on the current line
+    b.style.left = fillLeft + 'px';
+    b.style.width = (fillW * cur.prog) + 'px';  // sweeps left→right, then jumps to the next line
+    karHighlight(cur.el);
   }
 }
 
@@ -900,15 +894,14 @@ async function karToggle(){
     if(karRAF) cancelAnimationFrame(karRAF);
     karRAF = null;
     if(karBarEl) karBarEl.style.display = 'none';
-    Array.from($('contentPane').querySelectorAll('.row-lyric.kar-cur'))
-      .forEach(el => el.classList.remove('kar-cur'));
-    karCurIdx = -1;
+    if(karCurEl){ karCurEl.classList.remove('kar-cur'); karCurEl = null; }
     $('karPace').style.display = 'none';
     $('karPaceVal').style.display = 'none';
     $('karStatus').textContent = '';
     return;
   }
   if(!song){ $('karStatus').textContent = 'open a song first'; karOn = false; $('karToggle').textContent = '🎤 off'; return; }
+  if(asRunning) stopScroll();   // one scroll: karaoke follows the line (no separate autoscroll)
   await karEnsureLyrics();
   karPaceClock = 0;
   karLastTs = 0;
