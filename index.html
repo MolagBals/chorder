@@ -171,6 +171,23 @@
     body.mobile-collapsed #ctlAs label{display:none}
     body.mobile-collapsed #ctlAs input[type=range]{width:90px}
   }
+  /* Landscape phone (turned sideways): focus mode — hide all chrome except the
+     autoscroll strip + the chord sheet so the tab fills the screen. Only when a
+     song is open (search keeps its header); rotate back to portrait to restore. */
+  @media (orientation: landscape) and (max-height: 500px){
+    body.song-open header.top{display:none}
+    body.song-open .songhead{display:none}
+    body.song-open #sectionNav{display:none!important}
+    body.song-open #chordStrip{display:none}
+    body.song-open .stripnote{display:none}
+    body.song-open .controls{padding:4px 10px;gap:8px;flex-wrap:nowrap}
+    body.song-open .controls .ctl:not(#ctlAs){display:none}
+    body.song-open #ctlAs b{display:none}
+    body.song-open #ctlAs #asReset{display:none}
+    body.song-open #ctlAs label{display:none!important}
+    body.song-open #ctlAs input[type=range]{width:110px}
+    body.song-open #contentPane{padding:10px 16px 40px}
+  }
 </style>
 </head>
 <body>
@@ -316,6 +333,7 @@ async function doSearch(){
   $('songView').style.display = 'none';
   $('songView').scrollTop = 0;
   document.body.classList.remove('mobile-collapsed');
+  document.body.classList.remove('song-open');
   $('searchView').style.display = 'block';
   const sources = [];
   if($('srcUg').checked) sources.push('ug');
@@ -451,6 +469,7 @@ async function openSong(source, url){
   song.apiSource = source;
   saveRecent();
   renderSong();
+  document.body.classList.add('song-open');
   karReset();
   if(karOn){ karPaceClock = 0; karLastTs = 0; karEnsureLyrics(); if(!karRAF) karRAF = requestAnimationFrame(karFrame); }
 }
@@ -1199,6 +1218,7 @@ $('qInput').addEventListener('keydown', e => { if(e.key === 'Enter') doSearch();
 $('backBtn').addEventListener('click', () => {
   stopScroll();
   document.body.classList.remove('mobile-collapsed');
+  document.body.classList.remove('song-open');
   $('songView').style.display = 'none';
   $('searchView').style.display = 'block';
 });
